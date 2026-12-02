@@ -1287,6 +1287,173 @@
             }
         }
 
+        /**
+         * Helper Interaktivitas Doughnut Chart:
+         * - Custom Tooltip Positioner agar tooltip muncul di tepi luar irisan (tidak menutupi angka tengah)
+         * - Custom Plugin untuk merender persentase dinamis & label di tengah lubang Doughnut (cutout 64%)
+         * - Interaksi hover baik dari irisan chart maupun legenda nama di sisi kanan
+         */
+        function ensureDoughnutOuterTooltipPositioner() {
+            if (typeof Chart === "undefined" || !Chart.Tooltip || !Chart.Tooltip.positioners) return;
+            if (!Chart.Tooltip.positioners.outerEdge) {
+                Chart.Tooltip.positioners.outerEdge = function (elements) {
+                    if (!elements || !elements.length) return false;
+                    const el = elements[0].element;
+                    if (!el || el.startAngle === undefined) return false;
+                    const midAngle = (el.startAngle + el.endAngle) / 2;
+                    const outerR = el.outerRadius || 85;
+                    return {
+                        x: el.x + Math.cos(midAngle) * (outerR + 8),
+                        y: el.y + Math.sin(midAngle) * (outerR + 8)
+                    };
+                };
+            }
+        }
+
+        function createInteractiveDoughnutChart(ctx, opts) {
+            ensureDoughnutOuterTooltipPositioner();
+            const {
+                labels,
+                values,
+                totalVal,
+                colors,
+                defaultSubLabel,
+                generateLegendLabels,
+                tooltipLabelCallback
+            } = opts;
+
+            const centerTextPlugin = {
+                id: "doughnutCenterText",
+                afterDraw: function (chart) {
+                    const meta = chart.getDatasetMeta(0);
+                    if (!meta || !meta.data || !meta.data.length) return;
+                    const arc = meta.data[0];
+                    if (!arc) return;
+
+                    const cx = arc.x;
+                    const cy = arc.y;
+                    const innerR = arc.innerRadius || 50;
+
+                    const activeEls = chart.getActiveElements ? chart.getActiveElements() : [];
+                    let hoveredIdx = null;
+                    if (activeEls && activeEls.length > 0) {
+                        hoveredIdx = activeEls[0].index;
+                    } else if (typeof chart.$hoveredLegendIndex === "number") {
+                        hoveredIdx = chart.$hoveredLegendIndex;
+                    }
+
+                    const hasHover = hoveredIdx !== null && hoveredIdx >= 0 && hoveredIdx < values.length;
+                    let mainText = "100%";
+                    let mainColor = "#332222";
+                    let subText = defaultSubLabel || "Total Omzet";
+
+                    if (hasHover) {
+                        const val = Number(values[hoveredIdx] || 0);
+                        const pct = totalVal > 0 ? Math.round((val / totalVal) * 100) : 0;
+                        mainText = `${pct}%`;
+                        mainColor = colors[hoveredIdx] || "#9e6b6b";
+                        subText = labels[hoveredIdx] || "";
+                    }
+
+                    const mainFontSize = Math.max(18, Math.min(26, Math.round(innerR * 0.42)));
+                    const c = chart.ctx;
+                    c.save();
+                    c.textAlign = "center";
+                    c.textBaseline = "middle";
+
+                    c.font = `700 ${mainFontSize}px Poppins, sans-serif`;
+                    c.fillStyle = mainColor;
+                    c.fillText(mainText, cx, cy - 8);
+
+                    c.font = `${hasHover ? "600" : "500"} 11.5px Poppins, sans-serif`;
+                    c.fillStyle = "#8c6d70";
+                    c.fillText(subText, cx, cy + 13);
+
+                    c.restore();
+                }
+            };
+
+            return new Chart(ctx, {
+                type: "doughnut",
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        data: values.map(v => (v > 0 ? v : 0.0001)),
+                        backgroundColor: colors,
+                        borderWidth: 2,
+                        borderColor: "#ffffff",
+                        hoverOffset: 6
+                    }]
+                },
+                plugins: [centerTextPlugin],
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: "64%",
+                    layout: {
+                        padding: { top: 12, bottom: 12, left: 10, right: 6 }
+                    },
+                    onHover: function (evt, activeElements) {
+                        if (evt && evt.native && evt.native.target) {
+                            evt.native.target.style.cursor = activeElements.length ? "pointer" : "default";
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            position: "right",
+                            onHover: function (evt, legendItem, legend) {
+                                const chart = legend.chart;
+                                if (evt && evt.native && evt.native.target) {
+                                    evt.native.target.style.cursor = "pointer";
+                                }
+                                if (chart.$hoveredLegendIndex !== legendItem.index) {
+                                    chart.$hoveredLegendIndex = legendItem.index;
+                                    const meta = chart.getDatasetMeta(0);
+                                    const arc = meta && meta.data && meta.data[legendItem.index];
+                                    chart.setActiveElements([{ datasetIndex: 0, index: legendItem.index }]);
+                                    if (arc && chart.tooltip) {
+                                        const midAngle = (arc.startAngle + arc.endAngle) / 2;
+                                        const r = arc.outerRadius || 85;
+                                        chart.tooltip.setActiveElements(
+                                            [{ datasetIndex: 0, index: legendItem.index }],
+                                            { x: arc.x + Math.cos(midAngle) * r, y: arc.y + Math.sin(midAngle) * r }
+                                        );
+                                    }
+                                    chart.update();
+                                }
+                            },
+                            onLeave: function (evt, legendItem, legend) {
+                                const chart = legend.chart;
+                                if (evt && evt.native && evt.native.target) {
+                                    evt.native.target.style.cursor = "default";
+                                }
+                                if (chart.$hoveredLegendIndex !== null && chart.$hoveredLegendIndex !== undefined) {
+                                    chart.$hoveredLegendIndex = null;
+                                    chart.setActiveElements([]);
+                                    if (chart.tooltip) {
+                                        chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+                                    }
+                                    chart.update();
+                                }
+                            },
+                            labels: {
+                                boxWidth: 12,
+                                font: { family: "Poppins", size: 10.5 },
+                                generateLabels: generateLegendLabels
+                            }
+                        },
+                        tooltip: {
+                            position: "outerEdge",
+                            caretPadding: 14,
+                            callbacks: {
+                                label: tooltipLabelCallback
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
         function renderDashboardCharts() {
             const scoped = getScopedOrders();
             const isSuper = isSuperAdminSession();
@@ -1449,62 +1616,38 @@
                     const artistOmzetVals = artistNames.map(n => artistData[n].omzet);
                     const artistCompletedVals = artistNames.map(n => artistData[n].completed);
                     const totalOmzetArtists = artistOmzetVals.reduce((a, b) => a + b, 0) || 1;
+                    const shortNames = artistNames.map(n => n.split(' ')[0]);
 
-                    dashStaffChartInstance = new Chart(ctxArtist, {
-                        type: 'doughnut',
-                        data: {
-                            labels: artistNames.map(n => n.split(' ')[0]),
-                            datasets: [{
-                                data: artistOmzetVals.map(v => v > 0 ? v : 0.0001),
-                                backgroundColor: artistColors,
-                                borderWidth: 2,
-                                borderColor: '#ffffff',
-                                hoverOffset: 6
-                            }]
+                    dashStaffChartInstance = createInteractiveDoughnutChart(ctxArtist, {
+                        labels: shortNames,
+                        values: artistOmzetVals,
+                        totalVal: totalOmzetArtists,
+                        colors: artistColors,
+                        defaultSubLabel: "Total Omzet",
+                        generateLegendLabels: function (chart) {
+                            return chart.data.labels.map((lbl, i) => {
+                                const val = artistOmzetVals[i];
+                                const pct = Math.round((val / totalOmzetArtists) * 100);
+                                const comp = artistCompletedVals[i];
+                                return {
+                                    text: `${lbl} (${pct}%, ${comp} Done)`,
+                                    fillStyle: artistColors[i],
+                                    hidden: false,
+                                    index: i
+                                };
+                            });
                         },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            plugins: {
-                                legend: {
-                                    position: 'right',
-                                    labels: {
-                                        boxWidth: 12,
-                                        font: { family: 'Poppins', size: 10.5 },
-                                        generateLabels: function(chart) {
-                                            const data = chart.data;
-                                            return data.labels.map((lbl, i) => {
-                                                const val = artistOmzetVals[i];
-                                                const pct = Math.round((val / totalOmzetArtists) * 100);
-                                                const comp = artistCompletedVals[i];
-                                                return {
-                                                    text: `${lbl} (${pct}%, ${comp} Done)`,
-                                                    fillStyle: artistColors[i],
-                                                    hidden: false,
-                                                    index: i
-                                                };
-                                            });
-                                        }
-                                    }
-                                },
-                                tooltip: {
-                                    callbacks: {
-                                        label: function(context) {
-                                            const idx = context.dataIndex;
-                                            const fullName = artistNames[idx];
-                                            const val = artistOmzetVals[idx];
-                                            const pct = Math.round((val / totalOmzetArtists) * 100);
-                                            const comp = artistCompletedVals[idx];
-                                            return [
-                                                ` ${fullName}`,
-                                                ` Omzet: ${formatRupiah(val)} (${pct}%)`,
-                                                ` Selesai: ${comp} Sesi`
-                                            ];
-                                        }
-                                    }
-                                }
-                            },
-                            cutout: '60%'
+                        tooltipLabelCallback: function (context) {
+                            const idx = context.dataIndex;
+                            const fullName = artistNames[idx];
+                            const val = artistOmzetVals[idx];
+                            const pct = Math.round((val / totalOmzetArtists) * 100);
+                            const comp = artistCompletedVals[idx];
+                            return [
+                                ` ${fullName}`,
+                                ` Omzet: ${formatRupiah(val)} (${pct}%)`,
+                                ` Selesai: ${comp} Sesi`
+                            ];
                         }
                     });
 
@@ -1524,58 +1667,34 @@
                     const myStatusColors = ["#27ae60", "#2980b9", "#e67e22", "#927979"];
                     const totalMySessions = scoped.length || 1;
 
-                    dashStaffChartInstance = new Chart(ctxArtist, {
-                        type: 'doughnut',
-                        data: {
-                            labels: myStatusLabels,
-                            datasets: [{
-                                data: myStatusCounts.map(v => v > 0 ? v : 0.0001),
-                                backgroundColor: myStatusColors,
-                                borderWidth: 2,
-                                borderColor: '#ffffff',
-                                hoverOffset: 6
-                            }]
+                    dashStaffChartInstance = createInteractiveDoughnutChart(ctxArtist, {
+                        labels: myStatusLabels,
+                        values: myStatusCounts,
+                        totalVal: totalMySessions,
+                        colors: myStatusColors,
+                        defaultSubLabel: "Total Sesi",
+                        generateLegendLabels: function () {
+                            return myStatusLabels.map((lbl, i) => {
+                                const cnt = myStatusCounts[i];
+                                const pct = Math.round((cnt / totalMySessions) * 100);
+                                return {
+                                    text: `${lbl} (${cnt} Sesi, ${pct}%)`,
+                                    fillStyle: myStatusColors[i],
+                                    hidden: false,
+                                    index: i
+                                };
+                            });
                         },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            plugins: {
-                                legend: {
-                                    position: 'right',
-                                    labels: {
-                                        boxWidth: 12,
-                                        font: { family: 'Poppins', size: 10.5 },
-                                        generateLabels: function(chart) {
-                                            return myStatusLabels.map((lbl, i) => {
-                                                const cnt = myStatusCounts[i];
-                                                const pct = Math.round((cnt / totalMySessions) * 100);
-                                                return {
-                                                    text: `${lbl} (${cnt} Sesi, ${pct}%)`,
-                                                    fillStyle: myStatusColors[i],
-                                                    hidden: false,
-                                                    index: i
-                                                };
-                                            });
-                                        }
-                                    }
-                                },
-                                tooltip: {
-                                    callbacks: {
-                                        label: function(context) {
-                                            const idx = context.dataIndex;
-                                            const lbl = myStatusLabels[idx];
-                                            const cnt = myStatusCounts[idx];
-                                            const pct = Math.round((cnt / totalMySessions) * 100);
-                                            return [
-                                                ` Status: ${lbl}`,
-                                                ` Total: ${cnt} Sesi`,
-                                                ` Proporsi: ${pct}%`
-                                            ];
-                                        }
-                                    }
-                                }
-                            },
-                            cutout: '60%'
+                        tooltipLabelCallback: function (context) {
+                            const idx = context.dataIndex;
+                            const lbl = myStatusLabels[idx];
+                            const cnt = myStatusCounts[idx];
+                            const pct = Math.round((cnt / totalMySessions) * 100);
+                            return [
+                                ` Status: ${lbl}`,
+                                ` Total: ${cnt} Sesi`,
+                                ` Proporsi: ${pct}%`
+                            ];
                         }
                     });
                 }
@@ -1679,7 +1798,6 @@
                 } else {
                     const loggedStaff = findLoggedInStaffProfile();
                     const staffName = (loggedStaff && loggedStaff.nama) || (currentAdminSession && currentAdminSession.namaArtist) || "Staff MUA";
-                    const staffRole = (loggedStaff && loggedStaff.spesialisasi) || (currentAdminSession && currentAdminSession.role) || "Makeup Specialist";
                     const avatarSrc = (loggedStaff && loggedStaff.fotoProfil) || "img/CHIRA_LOGO-removebg-preview.png";
 
                     teamRowHTML = `
@@ -1690,7 +1808,7 @@
                                 </div>
                                 <div>
                                     <strong style="color: var(--text-dark); font-size: 11.5px;">${escapeHtml(staffName)}</strong>
-                                    <div style="font-size: 10px; color: var(--success); font-weight: 600;"><i class="fa-solid fa-circle-check"></i> ${escapeHtml(staffRole)} • Ready on Duty</div>
+                                    <div style="font-size: 10px; color: var(--success); font-weight: 600;"><i class="fa-solid fa-circle-check"></i> Ready on Duty</div>
                                 </div>
                             </div>
                             <span class="chart-badge" style="background:#eafaf1; color:var(--success); border-color:#c2eed2; font-size: 10px;">
@@ -1807,6 +1925,7 @@
                 const dpNominal = item.dpAmount || (item.totalPrice * 0.5) || 0;
                 const statusBadge = getStatusBadge(item.status, item);
                 const zoneInfo = getOrderZoneInfo(item);
+                const staffObj = staffProfiles.find(s => s.nama === item.staffName) || {};
 
                 tr.innerHTML = `
                     <td style="text-align: center; font-weight: 600; color: var(--text-light);">${rowNumber}</td>
@@ -1823,23 +1942,26 @@
                     </td>
                     <td>
                         <div><strong>${escapeHtml(item.serviceName || "Layanan MUA")}</strong></div>
-                        <div style="display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 3px;">
+                        <div style="display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 4px;">
                             <span class="service-badge">
                                 <i class="fa-solid fa-users"></i> ${item.orderType === 'bundle' ? 'Bundle ' + item.paxCount + ' Pax' : '1 Pax'}
                             </span>
-                            <span class="badge-zone ${zoneInfo.badgeClass}" style="font-size: 10px; padding: 2px 7px;">
-                                <i class="${zoneInfo.icon}"></i> ${zoneInfo.short}
+                            <span class="badge-zone ${zoneInfo.badgeClass}">
+                                <i class="${zoneInfo.icon}"></i> ${escapeHtml(zoneInfo.short)}
                             </span>
                         </div>
                     </td>
                     <td>
                         <div><strong>${formatDateIndo(item.selectedDate)}</strong></div>
                         <div style="font-size: 11.5px; color: var(--dark-pink); font-weight:600;">
-                            <i class="fa-regular fa-clock"></i> ${item.startTime || "08:00"} - ${item.endTime || "10:00"} WIB (${item.totalDuration || 60}m)
+                            <i class="fa-regular fa-clock"></i> ${item.startTime || "08:00"} - ${item.endTime || "10:00"} WIB
                         </div>
                     </td>
                     <td>
-                        <span style="font-weight: 600; color: var(--text-dark);">${escapeHtml(item.staffName || "Staff MUA")}</span>
+                        <div class="staff-cell-inline">
+                            <img src="${staffObj.fotoProfil || 'img/CHIRA_LOGO-removebg-preview.png'}" alt="${escapeHtml(item.staffName)}" onerror="this.src='img/CHIRA_LOGO-removebg-preview.png'">
+                            <span>${escapeHtml(item.staffName || "Staff MUA")}</span>
+                        </div>
                     </td>
                     <td>
                         <strong style="color: var(--dark-pink); font-size: 14px;">${formatRupiah(dpNominal)}</strong>
@@ -1900,7 +2022,7 @@
                     return {
                         id: 'zona2',
                         name: 'Zona 2 — Home Service Malang & Batu',
-                        short: 'Malang & Batu',
+                        short: 'Home Service Malang & Batu',
                         fee: order.transportFee || 50000,
                         feeLabel: formatRupiah(order.transportFee || 50000),
                         isOnSite: true,
@@ -1965,7 +2087,7 @@
                 return {
                     id: 'zona2',
                     name: 'Zona 2 — Home Service Malang & Batu',
-                    short: 'Malang & Batu',
+                    short: 'Home Service Malang & Batu',
                     fee: order.transportFee || 50000,
                     feeLabel: formatRupiah(order.transportFee || 50000),
                     isOnSite: true,
@@ -2642,27 +2764,23 @@
                 tr.innerHTML = `
                     <td style="text-align: center; font-weight: 600; color: var(--text-light);">${rowNumber}</td>
                     <td>
-                        <div><strong style="color: var(--text-dark); font-size: 13.5px;">${formatDateIndo(item.selectedDate)}</strong></div>
+                        <div><strong style="color: var(--text-dark); font-size: 13px;">${formatDateIndo(item.selectedDate)}</strong></div>
                         <div style="font-size: 11.5px; color: var(--dark-pink); font-weight: 600; margin-top: 2px;">
-                            <i class="fa-regular fa-clock"></i> ${item.startTime || "08:00"} - ${item.endTime || "10:30"} WIB (${item.totalDuration || 60}m)
+                            <i class="fa-regular fa-clock"></i> ${item.startTime || "08:00"} - ${item.endTime || "10:30"} WIB
                         </div>
                     </td>
                     <td>
-                        <div style="display: flex; align-items: center; gap: 10px;">
+                        <div class="staff-cell-inline">
                             <img src="${staffObj.fotoProfil || 'img/CHIRA_LOGO-removebg-preview.png'}" 
                                  alt="${escapeHtml(item.staffName)}" 
-                                 style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid #ebd4cf;"
                                  onerror="this.src='img/CHIRA_LOGO-removebg-preview.png'">
-                            <div>
-                                <strong style="font-size: 13px; color: var(--text-dark); display: block;">${escapeHtml(item.staffName || "Staff MUA")}</strong>
-                                <small style="color: var(--text-light); font-size: 10.5px;">${escapeHtml(staffObj.spesialisasi || "MUA Artist")}</small>
-                            </div>
+                            <strong>${escapeHtml(item.staffName || "Staff MUA")}</strong>
                         </div>
                     </td>
                     <td>
                         <div class="client-info">
                             <strong>${escapeHtml(item.custName || "Klien")}</strong>
-                            <a href="https://wa.me/62${cleanPhone(item.custPhone)}" target="_blank" style="font-size: 11.5px; color: var(--success); font-weight: 600;">
+                            <a href="https://wa.me/62${cleanPhone(item.custPhone)}" target="_blank" title="WhatsApp Klien">
                                 <i class="fa-brands fa-whatsapp"></i> ${item.custPhone || "-"}
                             </a>
                         </div>
@@ -2672,9 +2790,8 @@
                         <div style="font-size: 11px; color: var(--text-light); margin-top: 2px;">${item.orderType === 'bundle' ? 'Bundle ' + item.paxCount + ' Pax' : '1 Pax'}</div>
                     </td>
                     <td>
-                        <div><strong>${escapeHtml(item.locationType || "Studio Atelier")}</strong></div>
-                        <span class="badge-zone ${zoneInfo.badgeClass}" style="font-size: 10px; padding: 2px 7px; margin-top: 3px; display: inline-flex;">
-                            <i class="${zoneInfo.icon}"></i> ${zoneInfo.short}
+                        <span class="badge-zone ${zoneInfo.badgeClass}">
+                            <i class="${zoneInfo.icon}"></i> ${escapeHtml(zoneInfo.short)}
                         </span>
                     </td>
                     <td>${statusBadge}</td>
@@ -3076,62 +3193,38 @@
 
                 if (isSuperAdminSession()) {
                     const totalOmzetArtists = artistOmzetVals.reduce((a, b) => a + b, 0) || 1;
+                    const shortNames = artistNames.map(n => n.split(' ')[0]);
 
-                    artistChartInstance = new Chart(ctxArtist, {
-                        type: 'doughnut',
-                        data: {
-                            labels: artistNames.map(n => n.split(' ')[0]),
-                            datasets: [{
-                                data: artistOmzetVals.map(v => v > 0 ? v : 0.0001),
-                                backgroundColor: artistColors,
-                                borderWidth: 2,
-                                borderColor: '#ffffff',
-                                hoverOffset: 6
-                            }]
+                    artistChartInstance = createInteractiveDoughnutChart(ctxArtist, {
+                        labels: shortNames,
+                        values: artistOmzetVals,
+                        totalVal: totalOmzetArtists,
+                        colors: artistColors,
+                        defaultSubLabel: "Total Omzet",
+                        generateLegendLabels: function (chart) {
+                            return chart.data.labels.map((lbl, i) => {
+                                const val = artistOmzetVals[i];
+                                const pct = Math.round((val / totalOmzetArtists) * 100);
+                                const comp = artistCompletedVals[i];
+                                return {
+                                    text: `${lbl} (${pct}%, ${comp} Done)`,
+                                    fillStyle: artistColors[i],
+                                    hidden: false,
+                                    index: i
+                                };
+                            });
                         },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            plugins: {
-                                legend: {
-                                    position: 'right',
-                                    labels: {
-                                        boxWidth: 12,
-                                        font: { family: 'Poppins', size: 10.5 },
-                                        generateLabels: function(chart) {
-                                            const data = chart.data;
-                                            return data.labels.map((lbl, i) => {
-                                                const val = artistOmzetVals[i];
-                                                const pct = Math.round((val / totalOmzetArtists) * 100);
-                                                const comp = artistCompletedVals[i];
-                                                return {
-                                                    text: `${lbl} (${pct}%, ${comp} Done)`,
-                                                    fillStyle: artistColors[i],
-                                                    hidden: false,
-                                                    index: i
-                                                };
-                                            });
-                                        }
-                                    }
-                                },
-                                tooltip: {
-                                    callbacks: {
-                                        label: function(context) {
-                                            const idx = context.dataIndex;
-                                            const fullName = artistNames[idx];
-                                            const val = artistOmzetVals[idx];
-                                            const pct = Math.round((val / totalOmzetArtists) * 100);
-                                            const comp = artistCompletedVals[idx];
-                                            return [
-                                                ` ${fullName}`,
-                                                ` Omzet: ${formatRupiah(val)} (${pct}%)`,
-                                                ` Selesai: ${comp} Sesi`
-                                            ];
-                                        }
-                                    }
-                                }
-                            },
-                            cutout: '60%'
+                        tooltipLabelCallback: function (context) {
+                            const idx = context.dataIndex;
+                            const fullName = artistNames[idx];
+                            const val = artistOmzetVals[idx];
+                            const pct = Math.round((val / totalOmzetArtists) * 100);
+                            const comp = artistCompletedVals[idx];
+                            return [
+                                ` ${fullName}`,
+                                ` Omzet: ${formatRupiah(val)} (${pct}%)`,
+                                ` Selesai: ${comp} Sesi`
+                            ];
                         }
                     });
                 } else {
@@ -3142,58 +3235,33 @@
                     const personalColors = ['#1e8449', '#2874a6', '#b9770e'];
                     const totalPersonal = (stats.totalDP + stats.totalPelunasan + stats.totalPiutang) || 1;
 
-                    artistChartInstance = new Chart(ctxArtist, {
-                        type: 'doughnut',
-                        data: {
-                            labels: personalLabels,
-                            datasets: [{
-                                data: personalData.map(v => v > 0 ? v : 0.0001),
-                                backgroundColor: personalColors,
-                                borderWidth: 2,
-                                borderColor: '#ffffff',
-                                hoverOffset: 6
-                            }]
+                    artistChartInstance = createInteractiveDoughnutChart(ctxArtist, {
+                        labels: personalLabels,
+                        values: personalData,
+                        totalVal: totalPersonal,
+                        colors: personalColors,
+                        defaultSubLabel: "Total Finansial",
+                        generateLegendLabels: function () {
+                            return personalLabels.map((lbl, i) => {
+                                const val = personalData[i];
+                                const pct = Math.round((val / totalPersonal) * 100);
+                                return {
+                                    text: `${lbl} (${pct}%)`,
+                                    fillStyle: personalColors[i],
+                                    hidden: false,
+                                    index: i
+                                };
+                            });
                         },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            plugins: {
-                                legend: {
-                                    position: 'right',
-                                    labels: {
-                                        boxWidth: 12,
-                                        font: { family: 'Poppins', size: 10.5 },
-                                        generateLabels: function(chart) {
-                                            const data = chart.data;
-                                            return data.labels.map((lbl, i) => {
-                                                const val = personalData[i];
-                                                const pct = Math.round((val / totalPersonal) * 100);
-                                                return {
-                                                    text: `${lbl} (${pct}%)`,
-                                                    fillStyle: personalColors[i],
-                                                    hidden: false,
-                                                    index: i
-                                                };
-                                            });
-                                        }
-                                    }
-                                },
-                                tooltip: {
-                                    callbacks: {
-                                        label: function(context) {
-                                            const idx = context.dataIndex;
-                                            const lbl = personalLabels[idx];
-                                            const val = personalData[idx];
-                                            const pct = Math.round((val / totalPersonal) * 100);
-                                            return [
-                                                ` ${lbl}`,
-                                                ` Nominal: ${formatRupiah(val)} (${pct}%)`
-                                            ];
-                                        }
-                                    }
-                                }
-                            },
-                            cutout: '60%'
+                        tooltipLabelCallback: function (context) {
+                            const idx = context.dataIndex;
+                            const lbl = personalLabels[idx];
+                            const val = personalData[idx];
+                            const pct = Math.round((val / totalPersonal) * 100);
+                            return [
+                                ` ${lbl}`,
+                                ` Nominal: ${formatRupiah(val)} (${pct}%)`
+                            ];
                         }
                     });
                 }
@@ -3240,6 +3308,7 @@
                 const statusBadge = getStatusBadge(item.status, item);
                 const zoneInfo = getOrderZoneInfo(item);
                 const category = getServiceCategory(item);
+                const staffObj = staffProfiles.find(s => s.nama === item.staffName) || {};
 
                 const feeTrans = Number(zoneInfo.fee || item.transportFee || 0);
                 const feeJasa = Math.max(0, Number(item.totalPrice || 0) - feeTrans);
@@ -3259,11 +3328,16 @@
                             </a>
                         </div>
                     </td>
-                    <td><strong style="color: var(--text-dark);">${escapeHtml(item.staffName || "Staff MUA")}</strong></td>
                     <td>
-                        <div style="display:flex; flex-direction:column; gap:3px;">
+                        <div class="staff-cell-inline">
+                            <img src="${staffObj.fotoProfil || 'img/CHIRA_LOGO-removebg-preview.png'}" alt="${escapeHtml(item.staffName)}" onerror="this.src='img/CHIRA_LOGO-removebg-preview.png'">
+                            <span>${escapeHtml(item.staffName || "Staff MUA")}</span>
+                        </div>
+                    </td>
+                    <td>
+                        <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
                             <span class="service-badge"><i class="fa-solid fa-tag"></i> ${category}</span>
-                            <span class="badge-zone ${zoneInfo.badgeClass}" style="font-size:10px; padding: 2px 7px;"><i class="${zoneInfo.icon}"></i> ${zoneInfo.short}</span>
+                            <span class="badge-zone ${zoneInfo.badgeClass}"><i class="${zoneInfo.icon}"></i> ${escapeHtml(zoneInfo.short)}</span>
                         </div>
                     </td>
                     <td>

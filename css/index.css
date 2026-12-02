@@ -585,6 +585,30 @@
             padding: 56px 24px 60px;
         }
 
+        #testimonials > *:not(.testi-star-decor) {
+            position: relative;
+            z-index: 2;
+        }
+
+        .testi-star-decor {
+            position: absolute;
+            top: 42px;
+            width: 72px;
+            height: auto;
+            opacity: 0.85;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        .testi-star-decor.star-left {
+            left: 95px;
+        }
+
+        .testi-star-decor.star-right {
+            right: 95px;
+            transform: scaleX(-1);
+        }
+
         .testi-carousel-wrapper {
             position: relative;
             max-width: 1140px;
@@ -1090,6 +1114,47 @@
             }
         }
 
+        /* --- WRAPPER BINGKAI WAVE VERTIKAL (#studio-location + #testimonials) --- */
+        .studio-testi-wave-wrapper {
+            position: relative;
+            overflow: hidden;
+        }
+
+        .studio-wave-left,
+        .studio-wave-right {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            height: 100%;
+            width: 70px;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        .studio-wave-left {
+            left: 0;
+        }
+
+        .studio-wave-right {
+            right: 0;
+            transform: scaleX(-1);
+        }
+
+        .studio-wave-left svg,
+        .studio-wave-right svg {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        @media (max-width: 1024px) {
+            .studio-wave-left,
+            .studio-wave-right,
+            .testi-star-decor {
+                display: none;
+            }
+        }
+
         /* --- SECTION STUDIO ATELIER & INTERACTIVE GOOGLE MAPS (PUTIH BERSIH DENGAN AKSEN PINK) --- */
         .studio-section {
             background: #ffffff;
@@ -1100,6 +1165,8 @@
         .studio-section-container {
             max-width: 1140px;
             margin: 0 auto;
+            position: relative;
+            z-index: 2;
         }
 
         .studio-header-wrap {
