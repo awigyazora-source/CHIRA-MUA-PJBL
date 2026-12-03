@@ -420,14 +420,8 @@
                                         <span>Tahun</span>
                                     </div>
                                     <div class="mini-stat" title="${escapeHtml(clientTooltip)}">
-                                        <strong>
-                                            ${stats.totalKlienDilayani}+
-                                            <i class="fa-solid fa-circle-check stat-verified-icon"></i>
-                                        </strong>
+                                        <strong>${stats.totalKlienDilayani}+</strong>
                                         <span>${escapeHtml(artist.baseKlienLabel || "Klien")}</span>
-                                        <div class="stat-verified-pill">
-                                            <i class="fa-solid fa-check"></i> Terverifikasi
-                                        </div>
                                     </div>
                                     <div class="mini-stat" title="${escapeHtml(ratingTooltip)}">
                                         <strong class="stat-rating-dynamic">
